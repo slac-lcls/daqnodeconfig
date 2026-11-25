@@ -1,0 +1,14 @@
+# Function -> what apply_functions.yml installs on a node of that function.
+# driver: datadev.ko build, service: ansible_files/services/<service>.service, firmware: alias from
+# group_vars/all.yml (or a drp/ path). Leave firmware out to never flash nodes of that function.
+# Values copied from master_update.yml.
+---
+profiles:
+  hsd:        {driver: 7.4.0, service: kcu_hsd,      firmware: hsd}
+  wave:       {driver: 7.4.0, service: kcu_wave,     firmware: wave}
+  camera:     {driver: 7.4.0, service: kcu,          firmware: camera}
+  timing:     {driver: 7.4.0, service: tdetsim_low,  firmware: timing}
+  hightiming: {driver: 7.4.0, service: tdetsim_high, firmware: timing}
+  jungfrau:   {driver: 7.4.0, service: kcu_jung,     firmware: jungfrau}
+  # ansible_files/services/tdetsim_c1100.service does not exist yet
+  # xpp_timing: {driver: 7.4.0, service: tdetsim_c1100, firmware: timingC1100}

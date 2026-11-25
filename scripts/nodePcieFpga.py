@@ -311,8 +311,10 @@ if __name__ == "__main__":
 
         # Programming another design onto the card needs --force
         if newTarget != curImageName:
-            print(f"\n[ERROR]: image target {newTarget} does not match the card ({curImageName}), use --force True to program it anyway\n")
-            sys.exit(1)
+            if not args.force:
+                print(f"\n[ERROR]: image target {newTarget} does not match the card ({curImageName}), use --force True to program it anyway\n")
+                sys.exit(1)
+            print(f"\n[WARNING]: image target {newTarget} does not match the card ({curImageName}), --force given, programming it anyway\n")
 
         if args.check:
             print("check set to 1, firmware is different")

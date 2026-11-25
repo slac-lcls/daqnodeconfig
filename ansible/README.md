@@ -85,6 +85,7 @@ ansible-playbook srcf_manual.yml -K \
 | `camera` | `Lcls2XilinxKcu1500Pgp2b-0x03100000...` |
 | `jungfrau` | `Lcls2XilinxKcu1500Udp_10GbE-0x03040000...` |
 | `epix` | `Lcls2XilinxKcu1500Pgp4_6Gbps-0x03080000...` |
+| `kcuxpm` | `xpm/xpmKcu1500-0x03100000-20260819...` |
 
 A raw firmware path can also be passed; it will be prefixed with `drp/`.
 
@@ -116,6 +117,26 @@ ansible-playbook master_update.yml -K --tags jungfrau
 | `hightiming` | TMO/RIX_hightiming_drp | `tdetsim_high` | `timing` |
 | `xpp_timing` | XPP_timing_drp (cmp008, C1100 card) | `tdetsim_c1100` | `timingC1100` |
 | `jungfrau` | Jungfrau_drp, Jungfrau_rocky9_drp | `kcu_jung` | `jungfrau` |
+
+---
+
+#### `apply_functions.yml` — Apply a node → function table
+Each node is given one function in a table, and the playbook installs that function's driver, service file, sysctl and firmware on it. The steps are the same as in `srcf_manual.yml`, but every node gets its own values, so all functions are done in one run.
+
+- `node_functions.yml` — the table, a YAML inventory: `drp-srcf-cmp017: {node_function: hsd}`. It is filled from the `master_update.yml` host groups. Each node has one function.
+- `function_profiles.yml` — function → `driver`, `service`, `firmware`, with the same values as `master_update.yml`. Leave `firmware` out to never flash nodes of that function.
+
+Optional per-node overrides in the table: `node_driver`, `node_service`, `node_firmware`, and `firmware_force: true`.
+
+```bash
+ansible-playbook apply_functions.yml -K -i node_functions.yml --check --diff
+ansible-playbook apply_functions.yml -K -i node_functions.yml --limit drp-srcf-cmp017
+ansible-playbook apply_functions.yml -K -i node_functions.yml
+```
+
+`-i node_functions.yml` replaces `hosts`, so nodes that are not in the table are not touched. An unknown function fails on that node only.
+
+To move a node to a function with firmware of another design (e.g. camera → timing), set `firmware_force: true` on its line. Without it, the firmware step refuses the image: in `--check` the node shows as failed, and in a real run the new driver and service file are already copied but not reloaded. Remove `firmware_force` once the node is converted.
 
 ---
 
@@ -206,7 +227,7 @@ Uses the same firmware alias table as `srcf_manual.yml`. Runs async (up to 600 s
 
 The flashing is done by `../scripts/nodePcieFpga.py` (`firmware_script` in `group_vars/all.yml`), a non-interactive version of axi-pcie-core `updatePcieFpga`. It:
 - skips cards that already run the image (`Firmware already installed`), so a group can be given and only out-of-date nodes are flashed and reset;
-- refuses an image for another design (e.g. camera firmware on a timing card) unless run by hand with `--force True`;
+- refuses an image for another design (e.g. camera firmware on a timing card) unless `--force True` is given (`-e firmware_force=true` in the playbooks);
 - checks the device, the PCIe link, the PROM type and the image files before writing, and exits non-zero on any error, so a failed update does not power-cycle the node.
 
 It loads the axipcie/surf python packages from `AXIPCIE_CORE_DIR`, or from `/sdf/home/p/psrel/git/pgp-pcie-apps/firmware/submodules/axi-pcie-core`.
@@ -437,6 +458,7 @@ The update playbooks are built from shared steps, so each one is the previous on
 | `files_noservice_update.yml` | preflight, service_present, driver, sysctl, pci_ids |
 | `files_update.yml` | preflight, driver, service, sysctl |
 | `srcf_manual.yml` | preflight, driver, service, sysctl, firmware |
+| `apply_functions.yml` | function check, preflight, driver, service, sysctl, firmware (per node, from `node_functions.yml`) |
 | `firmware_update.yml` | preflight, firmware |
 | `sysctlOnly_update.yml` | preflight, sysctl |
 | `pci_ids_load.yml` | preflight, pci_ids |
@@ -697,5 +719,6 @@ The aliases used in `srcf_manual.yml` and `firmware_update.yml` resolve as follo
 | `camera` | `drp/Lcls2XilinxKcu1500Pgp2b-0x03100000-20250114180154-ruckman-524f66a` |
 | `jungfrau` | `drp/Lcls2XilinxKcu1500Udp_10GbE-0x03040000-20250314213558-ruckman-5042731` |
 | `epix` | `drp/Lcls2XilinxKcu1500Pgp4_6Gbps-0x03080000-20240206001701-ruckman-9316db7` |
+| `kcuxpm` | `xpm/xpmKcu1500-0x03100000-20260819084727-weaver-4a7eb5a` |
 
 The aliases are base names. `nodePcieFpga.py` adds `_primary.mcs` / `_secondary.mcs` for two-PROM cards (SPIx8, KCU1500) or `.mcs` for single-PROM cards (SPIx4, e.g. C1100), depending on the PROM type read from the card.

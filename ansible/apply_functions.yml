@@ -1,0 +1,42 @@
+# apply_functions.yml: applies the node -> function table in node_functions.yml. Each node gets the driver,
+# service file, sysctl.conf and firmware of its function (function_profiles.yml), as srcf_manual.yml does.
+# The driver is reloaded once at the end; if new firmware was written the node is then power-cycled.
+#
+# How to run the script (dry run first; --limit to do one node)
+# ansible-playbook apply_functions.yml -K -i node_functions.yml --check --diff
+# ansible-playbook apply_functions.yml -K -i node_functions.yml --limit drp-srcf-cmp017
+
+# 2026-11-17: Initial version (Claude)
+---
+- hosts: assigned
+  gather_facts: true
+  gather_subset:  # for faster loading of facts, only gather minimal facts and not all facts
+  - '!all'
+  - 'min'
+  become: true
+
+  vars_files:
+    - function_profiles.yml
+
+  vars:
+    profile: "{{ profiles[node_function] }}"
+    driver: "{{ node_driver | default(profile.driver) }}"
+    service: "{{ node_service | default(profile.service) }}"
+    firmware: "{{ node_firmware | default(profile.firmware | default('')) }}"
+    required_vars: [driver, service]
+
+  tasks:
+    - name: Is the function in function_profiles.yml?
+      ansible.builtin.assert:
+        that: node_function is defined and node_function in profiles
+        fail_msg: "{{ inventory_hostname }}: unknown function '{{ node_function | default('') }}'"
+        quiet: true
+    - ansible.builtin.import_tasks: tasks/preflight.yml
+    - ansible.builtin.import_tasks: tasks/driver.yml
+    - ansible.builtin.import_tasks: tasks/service.yml
+    - ansible.builtin.import_tasks: tasks/sysctl.yml
+    - ansible.builtin.import_tasks: tasks/firmware.yml
+      when: firmware | length > 0
+
+  handlers:
+    - ansible.builtin.import_tasks: handlers/datadev.yml

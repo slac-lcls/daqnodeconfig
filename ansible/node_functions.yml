@@ -1,0 +1,56 @@
+# Node -> function table used by apply_functions.yml. One function per node, from function_profiles.yml.
+# Optional per-node overrides: node_driver, node_service, node_firmware, and firmware_force: true to
+# program firmware of another design (needed when a node changes to a function with other firmware).
+#   drp-srcf-cmp006: {node_function: timing, firmware_force: true}
+# Filled from the master_update.yml host groups (2026-11-17).
+---
+all:
+  children:
+    assigned:
+      hosts:
+        # hsd: TMO, RIX, XPP
+        drp-srcf-cmp017: {node_function: hsd}
+        drp-srcf-cmp018: {node_function: hsd}
+        drp-srcf-cmp019: {node_function: hsd}
+        drp-srcf-cmp020: {node_function: hsd}
+        drp-srcf-cmp021: {node_function: hsd}
+        drp-srcf-cmp022: {node_function: hsd}
+        drp-srcf-cmp023: {node_function: hsd}
+        drp-srcf-cmp024: {node_function: hsd}
+        drp-srcf-cmp046: {node_function: hsd}
+        drp-srcf-cmp048: {node_function: hsd}
+        drp-srcf-cmp050: {node_function: hsd}
+        drp-srcf-cmp005: {node_function: hsd}
+        drp-srcf-cmp009: {node_function: hsd}
+        drp-srcf-cmp045: {node_function: hsd}
+        drp-srcf-cmp052: {node_function: hsd}
+        # wave (cmp049 runs the kcu_xpm settings, not listed)
+        drp-srcf-cmp004: {node_function: wave}
+        drp-srcf-cmp051: {node_function: wave}
+        # camera: TMO, RIX
+        drp-srcf-cmp006: {node_function: camera}
+        drp-srcf-cmp007: {node_function: camera}
+        drp-srcf-cmp011: {node_function: camera}
+        drp-srcf-cmp013: {node_function: camera}
+        drp-srcf-cmp026: {node_function: camera}
+        drp-srcf-cmp012: {node_function: camera}
+        drp-srcf-cmp027: {node_function: camera}
+        # timing: TMO, RIX
+        drp-srcf-cmp001: {node_function: timing}
+        drp-srcf-cmp010: {node_function: timing}
+        drp-srcf-cmp025: {node_function: timing}
+        drp-srcf-cmp029: {node_function: timing}
+        # high-rate timing: TMO, RIX
+        drp-srcf-cmp002: {node_function: hightiming}
+        drp-srcf-cmp003: {node_function: hightiming}
+        drp-srcf-cmp028: {node_function: hightiming}
+        # jungfrau
+        drp-srcf-cmp032: {node_function: jungfrau}
+        drp-srcf-cmp033: {node_function: jungfrau}
+        drp-srcf-cmp034: {node_function: jungfrau}
+        drp-srcf-cmp035: {node_function: jungfrau}
+        drp-srcf-cmp038: {node_function: jungfrau}
+        drp-srcf-cmp039: {node_function: jungfrau}
+        drp-srcf-cmp056: {node_function: jungfrau}
+        # XPP timing (C1100), waiting for tdetsim_c1100.service
+        # drp-srcf-cmp008: {node_function: xpp_timing}

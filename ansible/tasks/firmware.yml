@@ -1,6 +1,7 @@
 # Flashes the KCU firmware with scripts/nodePcieFpga.py. The node is power-cycled at the end of the play
 # if new firmware was written. The script skips cards that already run the image ("Firmware already installed")
 # and exits non-zero on any error, so a failed update does not power-cycle the node.
+# An image for another design (e.g. timing firmware on a camera card) is refused unless firmware_force is true.
 - name: Set firmware path
   ansible.builtin.set_fact:
     my_firm: "{{ firmwares[firmware] if firmware in firmwares else 'drp/' ~ firmware }}"
@@ -33,6 +34,7 @@
       python {{ firmware_script }}
       --dev /dev/{{ datadev }}
       --filename {{ firmware_dir }}/{{ my_firm }}
+      --force {{ firmware_force | bool }}
       --check True
   register: firmware_check
   check_mode: false
@@ -41,7 +43,7 @@
 
 - name: Show firmware check output
   ansible.builtin.debug:
-    msg: "{{ firmware_check.stdout_lines | select('search', 'current|new |already|different|ERROR') | list }}"
+    msg: "{{ firmware_check.stdout_lines | select('search', 'current|new |already|different|ERROR|WARNING') | list }}"
   when: ansible_check_mode
 
 # Writing both PROMs takes about 4 minutes
@@ -52,6 +54,7 @@
       python {{ firmware_script }}
       --dev /dev/{{ datadev }}
       --filename {{ firmware_dir }}/{{ my_firm }}
+      --force {{ firmware_force | bool }}
       --rescan False
   register: firmware_log
   async: 600

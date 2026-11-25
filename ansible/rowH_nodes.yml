@@ -1,0 +1,23 @@
+# Node -> function table used by apply_functions.yml. One function per node, from function_profiles.yml.
+# Optional per-node overrides: node_driver, node_service, node_firmware, and firmware_force: true to
+# program firmware of another design (needed when a node changes to a function with other firmware).
+#   drp-srcf-cmp006: {node_function: timing, firmware_force: true}
+# Filled from the master_update.yml host groups (2026-11-17).
+---
+all:
+  children:
+    assigned:
+      hosts:
+        # XPP
+        drp-srcf-cmp064: {node_function: hsd}
+        drp-srcf-cmp073: {node_function: wave}
+        drp-srcf-cmp058: {node_function: timing}
+        drp-srcf-cmp059: {node_function: hightiming}
+        drp-srcf-cmp063: {node_function: jungfrau}
+
+        # MFX
+        drp-srcf-cmp066: {node_function: timing}
+        drp-srcf-cmp067: {node_function: hightiming}
+        drp-srcf-cmp071: {node_function: jungfrau}
+        drp-srcf-cmp074: {node_function: wave}
+        drp-srcf-cmp072: {node_function: hsd} 

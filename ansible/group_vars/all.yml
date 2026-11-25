@@ -20,6 +20,8 @@ pci_ids_dest: /usr/share/hwdata/pci.ids
 
 # Firmware: -e firmware=<alias> picks from this list, anything else is used as drp/<firmware>
 firmware_dir: /sdf/home/p/psrel/mcs
+# -e firmware_force=true (or a host var in node_functions.yml) programs an image for another design
+firmware_force: false
 firmware_setup: /sdf/home/x/xppopr/daq/scripts/setup_env.sh
 # Next to the playbooks, the nodes read it from the same /sdf path
 firmware_script: "{{ playbook_dir }}/../scripts/nodePcieFpga.py"
@@ -31,3 +33,5 @@ firmwares:
   camera:      drp/Lcls2XilinxKcu1500Pgp2b-0x03100000-20250114180154-ruckman-524f66a
   jungfrau:    drp/Lcls2XilinxKcu1500Udp_10GbE-0x03040000-20250314213558-ruckman-5042731
   epix:        drp/Lcls2XilinxKcu1500Pgp4_6Gbps-0x03080000-20240206001701-ruckman-9316db7
+  # KCU1500 XPM (KCU_XPM_drp), latest build by Matt Weaver
+  kcuxpm:      xpm/xpmKcu1500-0x03100000-20260819084727-weaver-4a7eb5a
