@@ -28,8 +28,9 @@ firmware_script: "{{ playbook_dir }}/../scripts/nodePcieFpga.py"
 firmwares:
   hsd:         drp/DrpPgpIlv-0x05040300-20250811085728-weaver-846de54
   timing:      drp/DrpTDet-0x05040300-20250811085743-weaver-846de54
-  timingC1100: drp/DrpTDetGpuC1100-0x05040300-20250811100751-weaver-846de54
+  timingC1100: drp/DrpTDetGpuC1100NonBifurcated-0x05060000-20260824111505-mmishra9-d466b96.mcs
   wave:        drp/XilinxKcu1500Pgp4_6Gbps-0x02050000-20240215192118-ruckman-3e991ff
+  waveC1100:   drp/Lcls2XilinxC1100Pgp4_6Gbps-0x04040000-20261110120744-ruckman-503c967.mcs
   camera:      drp/Lcls2XilinxKcu1500Pgp2b-0x03100000-20250114180154-ruckman-524f66a
   jungfrau:    drp/Lcls2XilinxKcu1500Udp_10GbE-0x03040000-20250314213558-ruckman-5042731
   epix:        drp/Lcls2XilinxKcu1500Pgp4_6Gbps-0x03080000-20240206001701-ruckman-9316db7

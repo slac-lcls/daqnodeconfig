@@ -9,15 +9,15 @@ all:
     assigned:
       hosts:
         # XPP
-        drp-srcf-cmp064: {node_function: hsd}
-        drp-srcf-cmp073: {node_function: wave}
-        drp-srcf-cmp058: {node_function: timing}
-        drp-srcf-cmp059: {node_function: hightiming}
-        drp-srcf-cmp063: {node_function: jungfrau}
+        drp-srcf-cmp064: {node_function: hsd, firmware_force: true}
+        drp-srcf-cmp073: {node_function: wave, firmware_force: true}
+        drp-srcf-cmp058: {node_function: timing, firmware_force: true}
+        drp-srcf-cmp059: {node_function: hightiming, firmware_force: true}
+        drp-srcf-cmp063: {node_function: jungfrau, firmware_force: true}
 
         # MFX
-        drp-srcf-cmp066: {node_function: timing}
-        drp-srcf-cmp067: {node_function: hightiming}
-        drp-srcf-cmp071: {node_function: jungfrau}
-        drp-srcf-cmp074: {node_function: wave}
-        drp-srcf-cmp072: {node_function: hsd} 
+        drp-srcf-cmp066: {node_function: timing, firmware_force: true}
+        drp-srcf-cmp067: {node_function: hightiming, firmware_force: true}
+        drp-srcf-cmp071: {node_function: jungfrau, firmware_force: true}
+        drp-srcf-cmp074: {node_function: wave, firmware_force: true}
+        drp-srcf-cmp072: {node_function: hsd, firmware_force: true} 
