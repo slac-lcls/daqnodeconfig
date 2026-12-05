@@ -272,7 +272,99 @@ fi
 
 log "Found ${#year_dirs[@]} year director$([ ${#year_dirs[@]} -eq 1 ] && echo y || echo ies): ${year_dirs[*]}"
 
-# ---- Step 1: Compress files older than COMPRESS_DAYS, not already compressed ----
+# ---- Step 0: Find the newest log of each process ----
+# Long-running processes (pyxpm, hsdpvs, IOCs, ...) can run for weeks while
+# logging nothing, so their log passes the age test while the writer still
+# holds it open. Compressing and removing it then sends all later output to
+# an unlinked inode, where it is lost. The writer runs on another node, so
+# lsof/fuser here cannot tell; instead, the newest log of every
+# <host>:<alias> is treated as possibly open and left alone by both the
+# compress and delete steps. That costs at most one uncompressed file per
+# <host>:<alias> ever used.
+#
+# Log names are <YYYY>/<MM>/<DD>_<HH:MM:SS>_<host>:<alias>.log, so
+# "<YYYY>/<MM>/<DD>_<HH:MM:SS>" is the start time and sorts as a string.
+# Only plain .log files are compared: an open log is never a .zst, so the
+# newest .log is the only candidate worth keeping.
+#
+# The name alone is not enough: daqmgr fixes the name when its Runner is
+# created, so every restart from a long-lived daqstat GUI (and every Slurm
+# requeue) writes to the SAME old name. The running process then owns a log
+# whose name looks older than a later start. So per <host>:<alias> two logs
+# are kept: the latest start by name and the latest written by mtime.
+# Usually they are the same file.
+declare -A newest_stamp=() newest_file=() newest_mtime=() newest_mtime_file=() protected=()
+log_name_re='^([0-9]{2}_[0-9]{2}:[0-9]{2}:[0-9]{2})_([^:/]+):(.+)\.log$'
+
+while IFS= read -r -d '' rec; do
+    mtime="${rec%% *}"
+    mtime="${mtime%.*}"
+    file="${rec#* }"
+    [[ "${file##*/}" =~ $log_name_re ]] || continue
+    start="${BASH_REMATCH[1]}"
+    key="${BASH_REMATCH[2]}:${BASH_REMATCH[3]}"
+
+    month_dir="${file%/*}"
+    year_dir="${month_dir%/*}"
+    stamp="${year_dir##*/}/${month_dir##*/}/$start"
+    # The string comparison below is only chronological for YYYY/MM/... stamps.
+    [[ "$stamp" =~ ^[0-9]{4}/[0-9]{2}/ ]] || continue
+    if [[ -z "${newest_stamp[$key]:-}" || "$stamp" > "${newest_stamp[$key]}" ]]; then
+        newest_stamp[$key]="$stamp"
+        newest_file[$key]="$file"
+    fi
+    if [[ -z "${newest_mtime[$key]:-}" ]] || [ "$mtime" -gt "${newest_mtime[$key]}" ]; then
+        newest_mtime[$key]="$mtime"
+        newest_mtime_file[$key]="$file"
+    fi
+done < <(find "${year_dirs[@]}" -type f -name "$FILE_PATTERN" -printf '%T@ %p\0')
+
+for key in "${!newest_file[@]}"; do
+    file="${newest_file[$key]}"
+    protected[$file]=1
+    log "Protecting newest log of $key (latest start, may still be open): $file"
+    file="${newest_mtime_file[$key]}"
+    if [ -z "${protected[$file]:-}" ]; then
+        protected[$file]=1
+        log "Protecting newest log of $key (latest write, may still be open): $file"
+    fi
+done
+log "Newest-log protection done. Files protected: ${#protected[@]}"
+declare -A protected_skipped=()
+
+# ---- Step 1: Delete files (log or log.zst) older than DELETE_DAYS ----
+# Deleting runs before compressing, so a .log already past DELETE_DAYS (e.g.
+# on the first run over an old tree) is simply removed instead of being
+# compressed first and deleted only by the next run. A dry run deletes
+# nothing, so it remembers what it would have deleted and Step 2 leaves
+# those out, keeping the preview identical to a real run.
+deleted_count=0
+deleted_bytes=0
+declare -A dry_deleted=()
+while IFS= read -r -d '' file; do
+    if [ -n "${protected[$file]:-}" ]; then
+        log "Skipping deletion (newest log, may still be open): $file"
+        protected_skipped[$file]=1
+        continue
+    fi
+    size=$(file_size "$file")
+    if [ "$DRY_RUN" = true ]; then
+        log "[DRY RUN] Would delete: $file ($(human_size "$size"))"
+        dry_deleted[$file]=1
+        deleted_count=$((deleted_count + 1))
+        deleted_bytes=$((deleted_bytes + size))
+    elif rm -f -- "$file"; then
+        deleted_count=$((deleted_count + 1))
+        deleted_bytes=$((deleted_bytes + size))
+        log "Deleted: $file ($(human_size "$size"))"
+    else
+        log "ERROR deleting: $file"
+    fi
+done < <(find "${year_dirs[@]}" -type f \( -name "$FILE_PATTERN" -o -name "${FILE_PATTERN}.${COMPRESS_EXT}" \) -mtime +"$DELETE_DAYS" -print0)
+
+log "Deletion step done. Files deleted: $deleted_count | Space freed: $(human_size "$deleted_bytes")"
+
+# ---- Step 2: Compress files older than COMPRESS_DAYS, not already compressed ----
 # zstd, unlike gzip, does NOT remove the source file by default -- it writes
 # <file>.zst and leaves <file> in place. So the original has to be removed
 # explicitly once the compressed copy is known to be good.
@@ -284,21 +376,64 @@ log "Found ${#year_dirs[@]} year director$([ ${#year_dirs[@]} -eq 1 ] && echo y 
 #
 #   1. compress to a unique temporary name (never collides)
 #   2. verify the temporary decompresses to exactly the original bytes
-#   3. atomically mv it into place, replacing any stale .zst
-#   4. only then remove the original
+#   3. pick the archive name (see archive_name), never an existing .zst
+#   4. atomically mv it into place
+#   5. only then remove the original
+#
+# An existing <file>.zst is NOT always stale: a daqstat restart or a Slurm
+# requeue reuses the old log name, so a new <file> can appear next to the
+# .zst of an earlier run. Overwriting it would lose that run. So an existing
+# archive is only reused if it already holds exactly <file> (a crash between
+# steps 4 and 5); otherwise the new one goes beside it as
+# <stem>~<YYYYmmdd-HHMMSS of the log's last write>.log.zst, which still
+# matches the delete pattern and ages on its own clock.
 #
 # A crash at any point leaves either the original or a complete .zst (or a
 # harmless .tmp that the next run cleans up) -- never a truncated .zst in
 # place of real log data. mv preserves the mtime zstd copied from the
-# source, so the deletion clock in step 2 is unaffected.
+# source, so the deletion clock in step 1 is unaffected.
 compressed_count=0
 compress_failed=0
 compress_bytes_before=0
 compress_bytes_after=0
 
+# Print the archive name for $1: <file>.zst if free, else the first free
+# <stem>~<last-write time>[-N].log.zst. Exits 1 (printing that archive) if an
+# existing candidate already holds exactly the bytes of $1. Assumes
+# FILE_PATTERN files end in .log.
+archive_name() {
+    local file="$1" dest suffix n=1
+    dest="${file}.${COMPRESS_EXT}"
+    suffix=$(date -r "$file" '+%Y%m%d-%H%M%S')
+    while [ -e "$dest" ]; do
+        if ( set -o pipefail; zstd -dcq -- "$dest" 2>/dev/null | cmp -s - "$file" ); then
+            printf '%s' "$dest"
+            return 1
+        fi
+        if [ "$n" -eq 1 ]; then
+            dest="${file%.log}~${suffix}.log.${COMPRESS_EXT}"
+        else
+            dest="${file%.log}~${suffix}-${n}.log.${COMPRESS_EXT}"
+        fi
+        n=$((n + 1))
+    done
+    printf '%s' "$dest"
+}
+
 compress_one() {
-    local file="$1" tmp size_after
+    local file="$1" tmp dest size_after
     tmp="${file}.$$.tmp.${COMPRESS_EXT}"
+
+    # Already archived by a run that died before removing the original.
+    if ! dest=$(archive_name "$file"); then
+        if ! rm -f -- "$file"; then
+            log "ERROR removing original that is already archived as $dest: $file"
+            return 1
+        fi
+        log "Already archived as $dest, removed original: $file"
+        printf '%s' "$(file_size "$dest")"
+        return 0
+    fi
 
     if ! zstd -q -o "$tmp" -- "$file" 2>/dev/null; then
         rm -f -- "$tmp"
@@ -314,9 +449,10 @@ compress_one() {
         return 1
     fi
 
-    if ! mv -f -- "$tmp" "${file}.${COMPRESS_EXT}"; then
+    # -n: never replace an archive, even one that appeared since archive_name.
+    if ! mv -n -- "$tmp" "$dest" || [ -e "$tmp" ]; then
         rm -f -- "$tmp"
-        log "ERROR compressing (could not install .${COMPRESS_EXT}): $file"
+        log "ERROR compressing (could not install $dest): $file"
         return 1
     fi
 
@@ -325,16 +461,26 @@ compress_one() {
         return 1
     fi
 
-    size_after=$(file_size "${file}.${COMPRESS_EXT}")
+    [ "$dest" = "${file}.${COMPRESS_EXT}" ] || \
+        log "Archive ${file##*/}.${COMPRESS_EXT} already exists from an earlier run; kept it and wrote ${dest##*/}"
+    size_after=$(file_size "$dest")
     printf '%s' "$size_after"
     return 0
 }
 
 while IFS= read -r -d '' file; do
+    [ -n "${dry_deleted[$file]:-}" ] && continue
+    if [ -n "${protected[$file]:-}" ]; then
+        log "Skipping compression (newest log, may still be open): $file"
+        protected_skipped[$file]=1
+        continue
+    fi
     size_before=$(file_size "$file")
     if [ "$DRY_RUN" = true ]; then
-        if [ -e "${file}.${COMPRESS_EXT}" ]; then
-            log "[DRY RUN] Would compress (replacing stale .${COMPRESS_EXT}): $file ($(human_size "$size_before"))"
+        if ! dest=$(archive_name "$file"); then
+            log "[DRY RUN] Would remove original (already archived as ${dest##*/}): $file ($(human_size "$size_before"))"
+        elif [ "$dest" != "${file}.${COMPRESS_EXT}" ]; then
+            log "[DRY RUN] Would compress as ${dest##*/} (keeping the existing .${COMPRESS_EXT}): $file ($(human_size "$size_before"))"
         else
             log "[DRY RUN] Would compress: $file ($(human_size "$size_before"))"
         fi
@@ -358,7 +504,7 @@ done < <(find "${year_dirs[@]}" -type f -name "$FILE_PATTERN" -mtime +"$COMPRESS
 compress_bytes_saved=$((compress_bytes_before - compress_bytes_after))
 log "Compression step done. Files compressed: $compressed_count | Failed: $compress_failed | Space recovered: $(human_size "$compress_bytes_saved") (before: $(human_size "$compress_bytes_before"), after: $(human_size "$compress_bytes_after"))"
 
-# ---- Step 1b: Sweep stale temporaries from interrupted runs ----
+# ---- Step 2b: Sweep stale temporaries from interrupted runs ----
 # Only ours ($$) are predictable, but a killed earlier run can leave its
 # own behind. These are always safe to remove: the original .log is still
 # present whenever a .tmp exists, since the original is removed last.
@@ -370,45 +516,44 @@ if [ "$DRY_RUN" = false ]; then
     [ "$stale_tmps" -gt 0 ] && log "Cleaned up $stale_tmps stale temporary file(s) from interrupted runs."
 fi
 
-# ---- Step 2: Delete files (log or log.zst) older than DELETE_DAYS ----
-deleted_count=0
-deleted_bytes=0
-while IFS= read -r -d '' file; do
-    size=$(file_size "$file")
-    if [ "$DRY_RUN" = true ]; then
-        log "[DRY RUN] Would delete: $file ($(human_size "$size"))"
-        deleted_count=$((deleted_count + 1))
-        deleted_bytes=$((deleted_bytes + size))
-    elif rm -f -- "$file"; then
-        deleted_count=$((deleted_count + 1))
-        deleted_bytes=$((deleted_bytes + size))
-        log "Deleted: $file ($(human_size "$size"))"
-    else
-        log "ERROR deleting: $file"
-    fi
-done < <(find "${year_dirs[@]}" -type f \( -name "$FILE_PATTERN" -o -name "${FILE_PATTERN}.${COMPRESS_EXT}" \) -mtime +"$DELETE_DAYS" -print0)
-
-log "Deletion step done. Files deleted: $deleted_count | Space freed: $(human_size "$deleted_bytes")"
-
-# ---- Step 3: Optionally clean up empty month directories ----
-# -mindepth 1 relative to each year dir means the year dir itself is
-# never removed, even if temporarily empty -- only empty subdirectories
-# (e.g. month folders) inside it are. -depth walks bottom-up so that a
-# directory emptied by removing its last subdirectory is also collected
-# in this same pass.
+# ---- Step 3: Optionally clean up empty month and year directories ----
+# The directory list is collected in full first, bottom-up (-depth), and
+# only then walked, so a month dir is removed before its year dir is tried
+# and a year dir emptied by losing its last month goes in this same pass.
+# rmdir only ever removes empty directories, so trying each one is safe.
+# LOG_ROOT itself is never in the list. Removing the current year/month is
+# harmless: daqmgr and procmgr recreate <YYYY>/<MM> when a process starts.
+#
+# A dry run has deleted nothing, so instead a directory counts as empty if
+# everything in it is a file Step 1 would have deleted or a subdirectory
+# already found empty. Compression only swaps a .log for a .zst, so it
+# never changes whether a directory is empty.
 if [ "$REMOVE_EMPTY_DIRS" = true ]; then
     removed_dirs=0
-    while IFS= read -r -d '' dir; do
+    mapfile -d '' all_dirs < <(find "${year_dirs[@]}" -depth -type d -print0)
+    declare -A dry_removed=()
+    for dir in "${all_dirs[@]}"; do
         if [ "$DRY_RUN" = true ]; then
-            log "[DRY RUN] Would remove empty directory: $dir"
-            removed_dirs=$((removed_dirs + 1))
-        else
-            if rmdir "$dir" 2>/dev/null; then
+            would_be_empty=true
+            while IFS= read -r -d '' entry; do
+                if [ -d "$entry" ] && [ ! -L "$entry" ]; then
+                    [ -n "${dry_removed[$entry]:-}" ] && continue
+                else
+                    [ -n "${dry_deleted[$entry]:-}" ] && continue
+                fi
+                would_be_empty=false
+                break
+            done < <(find "$dir" -mindepth 1 -maxdepth 1 -print0)
+            if [ "$would_be_empty" = true ]; then
+                dry_removed[$dir]=1
                 removed_dirs=$((removed_dirs + 1))
-                log "Removed empty directory: $dir"
+                log "[DRY RUN] Would remove empty directory: $dir"
             fi
+        elif rmdir -- "$dir" 2>/dev/null; then
+            removed_dirs=$((removed_dirs + 1))
+            log "Removed empty directory: $dir"
         fi
-    done < <(find "${year_dirs[@]}" -mindepth 1 -depth -type d -empty -print0)
+    done
     log "Empty directory cleanup done. Directories removed: $removed_dirs"
 fi
 
@@ -418,6 +563,7 @@ log "Compressed: $compressed_count file(s) | Space recovered by compression: $(h
 log "Deleted:    $deleted_count file(s) | Space freed by deletion:          $(human_size "$deleted_bytes")"
 log "Total space reclaimed this run: $(human_size "$((compress_bytes_saved + deleted_bytes))")"
 [ "$compress_failed" -gt 0 ] && log "NOTE: $compress_failed file(s) failed to compress; see ERROR lines above."
+[ "${#protected_skipped[@]}" -gt 0 ] && log "NOTE: ${#protected_skipped[@]} file(s) skipped as the newest log of their process."
 
 if [ "$DRY_RUN" = true ]; then
     log "=== Log rotation run finished (DRY RUN - nothing was actually changed) ==="
